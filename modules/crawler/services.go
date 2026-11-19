@@ -51,6 +51,9 @@ func (s *CrawlerService) Start(c *fiber.Ctx) error {
 		return base.API_ERROR(c, err.Error())
 	}
 	run, err := s.Engine.Start("manual", opts)
+	if errors.Is(err, ErrDisabled) {
+		return base.API_FAIL(c, fiber.StatusServiceUnavailable, err.Error())
+	}
 	if errors.Is(err, ErrBusy) {
 		return c.Status(fiber.StatusConflict).JSON(base.APIResponse{Message: err.Error(), Data: fiber.Map{"runId": run.ID}})
 	}
@@ -149,6 +152,9 @@ func (s *CrawlerService) StartCatalog(c *fiber.Ctx) error {
 		return base.API_ERROR(c, err.Error())
 	}
 	run, err := s.Engine.StartCatalog("manual", opts)
+	if errors.Is(err, ErrDisabled) {
+		return base.API_FAIL(c, fiber.StatusServiceUnavailable, err.Error())
+	}
 	if errors.Is(err, ErrBusy) {
 		return c.Status(fiber.StatusConflict).JSON(base.APIResponse{Message: err.Error(), Data: fiber.Map{"runId": run.ID}})
 	}

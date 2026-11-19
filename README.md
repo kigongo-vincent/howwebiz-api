@@ -1,6 +1,6 @@
 **HOWWEBIZ API**
 
-Crawls [howwe.ug](https://www.howwe.ug): the Hot 100 chart, the `/audio/*` listings, and the **entire song catalog** (~120k songs with mp3 links). It stores everything in Postgres and serves it as paginated JSON with search. Crawls run on demand through the API, always once at startup for every source, and once a day from an internal scheduler.
+Crawls [howwe.ug](https://www.howwe.ug): the Hot 100 chart, the `/audio/*` listings, and the **entire song catalog** (~120k songs with mp3 links). It stores everything in Postgres and serves it as paginated JSON with search. Crawling is **off by default** (`CRAWL_ENABLED=true` turns it on; see [Resources](#resources-lean-by-default)). When on, crawls run on demand through the API, at startup if `CRAWL_ON_START=true`, and once a day from an internal scheduler.
 
 Stack: Go · Fiber · GORM · Postgres (SQLite also supported for tests/quick local runs).
 
@@ -11,6 +11,24 @@ cp .env.example .env
 docker compose up -d      # Postgres only
 go run .                  # API on :3000
 ```
+
+### Resources: lean by default
+
+Out of the box the API runs at its leanest, for a small host shared with other containers. **Nothing crawls** until you turn it on. Each env var below opens things up when there's more room:
+
+| Env (default) | Opens up |
+|---|---|
+| `CRAWL_ENABLED` (`false`) | `true` turns crawling on: the boot round, the daily schedule, resuming interrupted runs, crawl POSTs (`503` while off) and live provider search. While off, the API serves what's stored and interrupted runs keep their cursors. |
+| `LOW_MEMORY` (`true`) | `false` restores the roomy defaults. The lean profile turns off the in-memory search index (`CATALOG_MEMINDEX`) and the cache warmer (`HTTP_CACHE_WARM`), and sets `CRAWL_CONCURRENCY=1`, `CRAWL_DETAIL_WORKERS=2`, `DB_MAX_CONNS=4`, `DB_API_MAX_CONNS=4`, `CRAWL_ON_START=false`, `CATALOG_INDEX_INTERVAL=10m` and Redis at `48mb`. Setting any one of these yourself overrides the profile. |
+| `CRAWL_ON_START` (lean `false`) | `true`: crawl every source at boot (needs `CRAWL_ENABLED=true`). |
+| `CATALOG_LIVE_SEARCH` (follows `CRAWL_ENABLED`) | Ask providers' sites live on new `/songs?q=` searches. |
+| `GOMEMLIMIT` (derived) | Go heap target. Unset, it's derived from the container's `--memory` limit less Redis, and logged at boot as `memory: heap target`. |
+| `CRAWL_MEMORY_CEILING` (`75`) | A crawl waits to start while the live heap is above this % of the heap target. `0` turns the check off. |
+| `REDIS_MAXMEMORY` (lean `48mb`, else `128mb`), `REDIS_ENABLED` | In-container Redis size. `REDIS_ENABLED=false` runs without Redis (uncached). |
+
+**Bigger host:** `CRAWL_ENABLED=true`, `LOW_MEMORY=false`, and raise the repo variable `CONTAINER_MEMORY`.
+
+**Disk.** Deploys cap the container at the repo variable `CONTAINER_MEMORY` (default `512m`), keep at most 30MB of logs, and remove this app's previous image (never another app's). The image no longer ships ffmpeg, Redis writes nothing to disk, and the database is remote, so the container's disk use stays flat.
 
 ## API docs (Swagger)
 With the server running:

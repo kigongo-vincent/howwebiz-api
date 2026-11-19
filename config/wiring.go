@@ -113,6 +113,13 @@ func WireAPI(ctx context.Context, db, apiDB *gorm.DB, app *fiber.App, background
 		providers = append(providers, sites[name].Site.Info())
 	}
 
+	// Live search asks the providers' sites on each new /songs?q= and
+	// stores what they return: outbound scraping too, so it follows
+	// CRAWL_ENABLED unless CATALOG_LIVE_SEARCH says otherwise.
+	if !base.EnvBool("CATALOG_LIVE_SEARCH", base.CrawlEnabled()) {
+		slog.Info("catalog: live provider search off; searches use the stored catalog")
+		searchers = nil
+	}
 	rc := newCache(ctx)
 	indexer := &catalog.Indexer{DB: db, Ingester: ingester, Stores: stores, Batch: 500}
 	apiIngester := &catalog.Ingester{DB: apiDB, Priority: ingester.Priority} // live-search results, in the request
@@ -194,8 +201,11 @@ func WireAPI(ctx context.Context, db, apiDB *gorm.DB, app *fiber.App, background
 			hooks = append(hooks, sites[name].DailySync)
 		}
 		// Safe restart: runs a shutdown or crash stopped continue first;
-		// the startup round then skips sources busy resuming.
-		deps.ResumeInterrupted()
+		// the startup round then skips sources busy resuming. With crawling
+		// off they stay interrupted, cursors intact, until it is back on.
+		if base.CrawlEnabled() {
+			deps.ResumeInterrupted()
+		}
 		deps.Scheduler = crawler.StartScheduler(ctx, engine, hooks...)
 		indexer.Start(ctx, base.EnvDuration("CATALOG_INDEX_INTERVAL", 2*time.Minute))
 	}

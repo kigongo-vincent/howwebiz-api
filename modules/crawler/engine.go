@@ -21,6 +21,9 @@ import (
 
 var ErrBusy = errors.New("a crawl is already running")
 
+// ErrDisabled: CRAWL_ENABLED=false, no crawl starts (see base.CrawlEnabled).
+var ErrDisabled = errors.New("crawling is disabled (CRAWL_ENABLED=false)")
+
 // Config is read from the environment (see .env.example).
 type Config struct {
 	BaseURL         string

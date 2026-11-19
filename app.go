@@ -18,6 +18,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// 0. LOW_MEMORY defaults and the heap target, before anything reads env
+	base.ApplyMemoryProfile()
+
 	// 1. Build the application setup
 	app := config.SetupApplication()
 	db := config.ConnectDB()         // crawlers, ingest, upkeep

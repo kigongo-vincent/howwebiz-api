@@ -121,6 +121,8 @@ func crawlHandler(c *fiber.Ctx, cr *Crawler) error {
 	}
 	run, err := cr.Start("manual", opts)
 	switch {
+	case errors.Is(err, crawler.ErrDisabled):
+		return base.API_FAIL(c, fiber.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, crawler.ErrBusy):
 		return c.Status(fiber.StatusConflict).JSON(base.APIResponse{Message: err.Error(), Data: fiber.Map{"runId": run.ID}})
 	case errors.Is(err, ErrNotConfigured):

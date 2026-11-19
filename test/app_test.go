@@ -89,7 +89,8 @@ func TestMain(m *testing.M) {
 	dir, _ := os.MkdirTemp("", "howwebiz-test")
 
 	for k, v := range map[string]string{
-		"DB_DRIVER": "sqlite", "DB_PATH": filepath.Join(dir, "test.db"), "DB_LOG": "silent",
+		"CRAWL_ENABLED": "true", // these tests exercise crawling; the default is off
+		"DB_DRIVER":     "sqlite", "DB_PATH": filepath.Join(dir, "test.db"), "DB_LOG": "silent",
 		"CRAWL_BASE_URL": srv.URL, "CRAWL_REQUEST_DELAY": "0s", "CRAWL_DETAIL_WORKERS": "4",
 		"CRAWL_TARGETS": "hot100,audio-new", "CRAWL_PAGES": "1", "CRAWL_DETAIL_MAX_PER_RUN": "0",
 		"CRON_ENABLED": "false", "API_KEY": "", "REDIS_ENABLED": "false",

@@ -11,15 +11,15 @@ RUN go mod download
 COPY . .
 
 # Build the application
-RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o main .
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o main .
 
 # Final stage
 FROM alpine:latest
 
-# ffmpeg (includes ffprobe) is required by the media pipeline; redis is the
-# in-container cache (see docker-entrypoint.sh); tini is PID 1 so signals
-# reach the API and exited children are reaped
-RUN apk --no-cache add ca-certificates ffmpeg redis tini
+# redis is the in-container cache (see docker-entrypoint.sh); tini is PID 1
+# so signals reach the API and exited children are reaped. Nothing else:
+# the image shares the host's disk with other containers.
+RUN apk --no-cache add ca-certificates redis tini
 
 WORKDIR /root/
 
@@ -27,9 +27,8 @@ WORKDIR /root/
 COPY --from=builder /app/main .
 COPY docker-entrypoint.sh /docker-entrypoint.sh
 
-# Soft heap ceiling: the GC works harder before the container's hard
-# memory limit (1g on docker run) is reached. Leaves room for Redis (128mb).
-ENV GOMEMLIMIT=640MiB
+# Heap target: set by the API from the container's --memory limit, less
+# Redis (base.SetMemoryLimit). GOMEMLIMIT in the env file overrides it.
 
 EXPOSE 3000
 

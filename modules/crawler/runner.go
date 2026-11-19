@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"sync"
 	"time"
 
@@ -71,6 +72,9 @@ func (e *Runner) Wait() { e.wg.Wait() }
 // progress flushes (long catalog runs are observable while running) and a
 // final status that survives shutdown.
 func (e *Runner) Launch(trigger, kind string, opts any, job func(ctx context.Context, st *RunState)) (*CrawlRun, error) {
+	if !base.CrawlEnabled() {
+		return &CrawlRun{}, ErrDisabled
+	}
 	optJSON, err := json.Marshal(opts)
 	if err != nil {
 		return nil, err
@@ -299,9 +303,13 @@ var (
 )
 
 // acquireSlot waits for one of the CRAWL_CONCURRENCY (default 3) crawl
-// slots; false when ctx ends first (shutdown: the run is interrupted).
+// slots, and for memory (waitForMemory); false when ctx ends first
+// (shutdown: the run is interrupted).
 func acquireSlot(ctx context.Context, log *slog.Logger) (release func(), ok bool) {
 	slotsOnce.Do(func() { slots = make(chan struct{}, max(1, base.EnvInt("CRAWL_CONCURRENCY", 3))) })
+	if !waitForMemory(ctx, log) {
+		return func() {}, false
+	}
 	select {
 	case slots <- struct{}{}:
 		return func() { <-slots }, true
@@ -313,5 +321,34 @@ func acquireSlot(ctx context.Context, log *slog.Logger) (release func(), ok bool
 		return func() { <-slots }, true
 	case <-ctx.Done():
 		return func() {}, false
+	}
+}
+
+// waitForMemory holds a crawl back while the live heap is above
+// CRAWL_MEMORY_CEILING percent (default 75, 0 = off) of the heap target,
+// so a crawl never starts into memory the API needs to keep answering.
+// False when ctx ends first.
+func waitForMemory(ctx context.Context, log *slog.Logger) bool {
+	pct := base.EnvInt("CRAWL_MEMORY_CEILING", 75)
+	if pct <= 0 {
+		return true
+	}
+	ceiling := uint64(base.MemoryLimit()) / 100 * uint64(pct)
+	logged := false
+	for {
+		heap := base.LiveHeap()
+		if heap <= ceiling {
+			return true
+		}
+		if !logged {
+			log.Warn("crawl waiting: memory above ceiling", "heapMiB", heap>>20, "ceilingMiB", ceiling>>20)
+			logged = true
+		}
+		runtime.GC() // the live figure is as of the last GC; refresh it
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(10 * time.Second):
+		}
 	}
 }

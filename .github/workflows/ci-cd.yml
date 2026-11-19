@@ -68,6 +68,9 @@ jobs:
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_KEY }} # use a proper SSH key, not Docker PAT
           script: |
+            # Image now running, removed after the deploy (disk is shared)
+            OLD_IMAGE=$(docker inspect --format '{{.Image}}' ${{ secrets.PROJECT_NAME }} 2>/dev/null || true)
+
             # Pull latest image
             docker pull ${{ secrets.DOCKER_USERNAME }}/${{ secrets.PROJECT_NAME }}:latest
 
@@ -83,13 +86,26 @@ jobs:
             # Run container with .env
             #  --restart: come back after a crash or a host reboot
             #  --memory:  a runaway can only kill this container, not the host
-            #  --log-opt: bounded logs, so they can't fill the disk
+            #             or its neighbours (repo variable CONTAINER_MEMORY,
+            #             default 512m); the API sizes its heap to fit
+            #  --log-opt: bounded logs (30MB at most), so they can't fill the disk
             docker run -d \
               --name ${{ secrets.PROJECT_NAME }} \
               --restart unless-stopped \
               --stop-timeout 45 \
-              --memory 1g --memory-swap 1g \
-              --log-driver json-file --log-opt max-size=20m --log-opt max-file=5 \
+              --memory ${{ vars.CONTAINER_MEMORY || '512m' }} --memory-swap ${{ vars.CONTAINER_MEMORY || '512m' }} \
+              --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
               --env-file .env \
               -p ${{ secrets.PORT }}:3000 \
               ${{ secrets.DOCKER_USERNAME }}/${{ secrets.PROJECT_NAME }}:latest
+
+            # Disk is shared with other containers: remove every older
+            # image of this app that past deploys left behind (only this
+            # repository's images, never another app's)
+            NEW_IMAGE=$(docker inspect --format '{{.Image}}' ${{ secrets.PROJECT_NAME }} 2>/dev/null || true)
+            for img in $OLD_IMAGE $(docker images --no-trunc -q ${{ secrets.DOCKER_USERNAME }}/${{ secrets.PROJECT_NAME }}); do
+              if [ -n "$NEW_IMAGE" ] && [ "$img" != "$NEW_IMAGE" ]; then
+                docker rmi "$img" 2>/dev/null || true
+              fi
+            done
+            docker system df || true

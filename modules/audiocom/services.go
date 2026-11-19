@@ -157,6 +157,8 @@ func (s *Service) WebCrawl(c *fiber.Ctx) error {
 	}
 	run, err := s.StartWebCrawl("manual", opts)
 	switch {
+	case errors.Is(err, crawler.ErrDisabled):
+		return base.API_FAIL(c, fiber.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, crawler.ErrBusy):
 		return c.Status(fiber.StatusConflict).JSON(base.APIResponse{Message: err.Error(), Data: fiber.Map{"runId": run.ID}})
 	case errors.Is(err, ErrCircuitOpen):
@@ -281,6 +283,8 @@ func (s *Service) Crawl(c *fiber.Ctx) error {
 	}
 	run, err := s.StartCrawl("manual", opts)
 	switch {
+	case errors.Is(err, crawler.ErrDisabled):
+		return base.API_FAIL(c, fiber.StatusServiceUnavailable, err.Error())
 	case errors.Is(err, crawler.ErrBusy):
 		return c.Status(fiber.StatusConflict).JSON(base.APIResponse{Message: err.Error(), Data: fiber.Map{"runId": run.ID}})
 	case errors.Is(err, ErrNotConnected):

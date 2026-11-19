@@ -32,10 +32,19 @@ type Scheduler struct {
 // StartScheduler launches the daily crawl loop if enabled and returns it
 // (nil when disabled). The loop stops when ctx is cancelled.
 func StartScheduler(ctx context.Context, e *Engine, hooks ...func()) *Scheduler {
-	// Every source at boot, always: the same round as the daily run (each
-	// source still honours its own <NAME>_DAILY switch and budgets).
-	slog.Info("crawler: startup crawl of every source")
-	go (&Scheduler{Engine: e, Hooks: hooks}).fire("startup")
+	if !base.CrawlEnabled() {
+		slog.Warn("crawler: CRAWL_ENABLED=false, no crawls at boot, on schedule or on request")
+		return nil
+	}
+	// Every source at boot (CRAWL_ON_START, default true): the same round
+	// as the daily run (each source still honours its own <NAME>_DAILY
+	// switch and budgets).
+	if base.EnvBool("CRAWL_ON_START", true) {
+		slog.Info("crawler: startup crawl of every source")
+		go (&Scheduler{Engine: e, Hooks: hooks}).fire("startup")
+	} else {
+		slog.Info("crawler: no startup crawl (CRAWL_ON_START=false)")
+	}
 	if !base.EnvBool("CRON_ENABLED", true) {
 		slog.Info("crawler: daily schedule disabled")
 		return nil
