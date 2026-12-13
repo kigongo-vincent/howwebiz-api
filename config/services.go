@@ -31,6 +31,7 @@ import (
 	"github.com/kigongo-vincent/howwebiz-api/modules/momuziki"
 	"github.com/kigongo-vincent/howwebiz-api/modules/providers/sitecrawl"
 	"github.com/kigongo-vincent/howwebiz-api/modules/search"
+	"github.com/kigongo-vincent/howwebiz-api/modules/settings"
 	"github.com/kigongo-vincent/howwebiz-api/modules/song"
 	"github.com/kigongo-vincent/howwebiz-api/modules/webguard"
 	"gorm.io/driver/postgres"
@@ -76,6 +77,9 @@ func RegisterAppRoutes(deps Dependencies) {
 	}
 	if deps.Sites != nil {
 		sitecrawl.RouterRegister(&register, deps.Sites)
+	}
+	if deps.Settings != nil {
+		settings.Register(&register, deps.Settings)
 	}
 }
 
@@ -184,6 +188,7 @@ func ConnectDB() *gorm.DB {
 		&sitecrawl.Probe{},
 		&sitecrawl.Page{},
 		&sitecrawl.FeedCursor{},
+		&settings.AppSetting{},
 	); err != nil {
 		log.Fatalf("failed to migrate application database: %v", err)
 	}

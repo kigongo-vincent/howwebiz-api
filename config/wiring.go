@@ -27,6 +27,7 @@ import (
 	"github.com/kigongo-vincent/howwebiz-api/modules/providers/ugamusic"
 	"github.com/kigongo-vincent/howwebiz-api/modules/providers/ugmuziki"
 	"github.com/kigongo-vincent/howwebiz-api/modules/search"
+	"github.com/kigongo-vincent/howwebiz-api/modules/settings"
 	"github.com/kigongo-vincent/howwebiz-api/modules/song"
 	"gorm.io/gorm"
 )
@@ -146,7 +147,8 @@ func WireAPI(ctx context.Context, db, apiDB *gorm.DB, app *fiber.App, background
 	}
 	cat := &catalog.Service{DB: apiDB, Ingester: ingester, Indexer: indexer, Providers: providers, Search: searchSvc}
 
-	deps := Dependencies{DB: db, APIDB: apiDB, App: app, Crawler: engine, AudioCom: audioCom, Momuziki: mom, Catalog: cat, Sites: sites, Cache: rc}
+	settingsStore, _ := settings.New(db)
+	deps := Dependencies{DB: db, APIDB: apiDB, App: app, Crawler: engine, AudioCom: audioCom, Momuziki: mom, Catalog: cat, Sites: sites, Cache: rc, Settings: settingsStore}
 	// Database upkeep: indexes, the audio-only purge, the search_text
 	// backfill, then its index. None of it is on the boot path: on a large
 	// catalog or a slow database it takes minutes, and the API serves
