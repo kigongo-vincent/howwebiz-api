@@ -17,6 +17,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -162,7 +163,8 @@ func jaccard(a, b map[string]bool) float64 {
 }
 
 // genreClose: same genre, or one spelled differently ("Afro Beat" and
-// "Afrobeats", "R&B" and "R-B-Soul").
+// "Afrobeats", "R&B" and "R-B-Soul"). Falls back to trigram similarity so
+// variants like "RnB" / "R&B" or "Luga-Flow" / "Luga Flow" still score.
 func genreClose(a, b string) float64 {
 	fa, fb := strings.ReplaceAll(Fold(a), " ", ""), strings.ReplaceAll(Fold(b), " ", "")
 	switch {
@@ -172,6 +174,9 @@ func genreClose(a, b string) float64 {
 		return 1
 	case len(fa) >= 4 && len(fb) >= 4 && (strings.HasPrefix(fa, fb[:4]) || strings.HasPrefix(fb, fa[:4])):
 		return 0.6
+	}
+	if sim := trigramSimilarity(fa, fb); sim >= 0.4 {
+		return 0.4 * sim // partial credit: catches "rnb"/"r&b", "afropop"/"afro pop"
 	}
 	return 0
 }
@@ -298,6 +303,7 @@ var poolColumns = []string{"id", "key", "title", "artist", "featured", "genre", 
 	"duration_ms", "plays", "providers", "source_count", "released_at", "first_seen_at", "updated_at"}
 
 type pools struct {
+	mu   sync.Mutex
 	db   *gorm.DB
 	seen map[uint]bool
 	all  []Song
@@ -311,13 +317,58 @@ func (p *pools) add(q *gorm.DB) {
 	}
 	var rows []Song
 	if err := q.Select(poolColumns).Find(&rows).Error; err != nil {
-		p.err = err
+		p.mu.Lock()
+		if p.err == nil {
+			p.err = err
+		}
+		p.mu.Unlock()
 		return
 	}
+	p.mu.Lock()
 	for _, r := range rows {
 		if !p.seen[r.ID] {
 			p.seen[r.ID] = true
 			p.all = append(p.all, r)
+		}
+	}
+	p.mu.Unlock()
+}
+
+// addAll runs all queries concurrently, then merges results sorted by song ID
+// for deterministic deduplication. Use this in recommendPool; discoverPool
+// keeps its sequential add() calls.
+func (p *pools) addAll(queries []*gorm.DB) {
+	type result struct {
+		rows []Song
+		err  error
+	}
+	results := make([]result, len(queries))
+	var wg sync.WaitGroup
+	wg.Add(len(queries))
+	for i, q := range queries {
+		go func(i int, q *gorm.DB) {
+			defer wg.Done()
+			var rows []Song
+			if err := q.Select(poolColumns).Find(&rows).Error; err != nil {
+				results[i] = result{err: err}
+				return
+			}
+			results[i] = result{rows: rows}
+		}(i, q)
+	}
+	wg.Wait()
+	for _, r := range results {
+		if r.err != nil {
+			if p.err == nil {
+				p.err = r.err
+			}
+			continue
+		}
+		for _, row := range r.rows {
+			if !p.seen[row.ID] {
+				p.seen[row.ID] = true
+				p.all = append(p.all, row)
+			}
 		}
 	}
 }

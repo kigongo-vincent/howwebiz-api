@@ -717,7 +717,7 @@ func (s *SearchService) Search(ctx context.Context, q Query) (Result, error) {
 			score := m.score()
 			db = db.Order(clause.OrderBy{Expression: clause.Expr{
 				SQL: score.SQL + ` DESC, CASE WHEN key LIKE ? ESCAPE '\' THEN 0 WHEN key LIKE ? ESCAPE '\' THEN 1 WHEN key LIKE ? ESCAPE '\' THEN 2 ELSE 3 END, ` +
-					`source_count DESC, plays DESC, id DESC`,
+					`plays DESC, source_count DESC, id DESC`,
 				Vars:               append(score.Vars, "%|"+likeEscape(folded), "%|"+likeEscape(folded)+"%", likeEscape(folded)+"|%"),
 				WithoutParentheses: true}})
 		case "plays":

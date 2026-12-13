@@ -257,7 +257,11 @@ func (s *SearchService) recommendPool(ctx context.Context, q RecommendQuery) ([]
 		return db
 	}
 	pl := &pools{seen: map[uint]bool{}}
-	// the genre mix: each genre's top songs, more from the main genres
+
+	// collect all pool queries to run concurrently via addAll
+	var queries []*gorm.DB
+
+	// genre mix: each genre's top songs, more from the main genres
 	type gw struct {
 		raw string
 		w   float64
@@ -279,8 +283,9 @@ func (s *SearchService) recommendPool(ctx context.Context, q RecommendQuery) ([]
 		if i == 4 {
 			break
 		}
-		pl.add(base().Where("LOWER(genre) = ?", strings.ToLower(g.raw)).Order("plays DESC").Order("id DESC").Limit(int(60 + 120*g.w)))
+		queries = append(queries, base().Where("LOWER(genre) = ?", strings.ToLower(g.raw)).Order("plays DESC").Order("id DESC").Limit(int(60+120*g.w)))
 	}
+
 	// artists and their collaborators
 	names := map[string]bool{}
 	for a := range p.artists {
@@ -298,21 +303,46 @@ func (s *SearchService) recommendPool(ctx context.Context, q RecommendQuery) ([]
 		if i == 8 {
 			break
 		}
-		pl.add(base().Where("key LIKE ? ESCAPE '\\'", likeEscape(n)+"|%").Order("plays DESC").Limit(20))
+		queries = append(queries, base().Where("key LIKE ? ESCAPE '\\'", likeEscape(n)+"|%").Order("plays DESC").Limit(20))
 	}
-	// the era, the region, and what's fresh
-	pl.add(base().Where("first_seen_at BETWEEN ? AND ?", p.era.AddDate(0, -3, 0), p.era.AddDate(0, 3, 0)).
+
+	// era
+	queries = append(queries, base().Where("first_seen_at BETWEEN ? AND ?", p.era.AddDate(0, -3, 0), p.era.AddDate(0, 3, 0)).
 		Order("first_seen_at DESC").Order("id DESC").Limit(100))
+
+	// region providers and genres
 	for r := range p.regions {
 		if ps := regionProviders(r); len(ps) > 0 {
 			ids := s.DB.WithContext(ctx).Model(&Source{}).Select("song_id").Where("provider IN ?", ps).Order("id DESC").Limit(150)
-			pl.add(base().Where("id IN (?)", ids))
+			queries = append(queries, base().Where("id IN (?)", ids))
 		}
 		if rg := regionGenres(r); len(rg) > 0 {
-			pl.add(base().Where("LOWER(genre) IN ?", rg).Order("plays DESC").Order("id DESC").Limit(80))
+			queries = append(queries, base().Where("LOWER(genre) IN ?", rg).Order("plays DESC").Order("id DESC").Limit(80))
 		}
 	}
-	pl.add(base().Order("first_seen_at DESC").Order("id DESC").Limit(60))
+
+	// fresh
+	queries = append(queries, base().Order("first_seen_at DESC").Order("id DESC").Limit(60))
+
+	// provider affinity: same source platform = same local/international context
+	provSet := map[string]bool{}
+	for _, sd := range seeds {
+		for _, prov := range sd.Providers {
+			if prov != "" {
+				provSet[prov] = true
+			}
+		}
+	}
+	if len(provSet) > 0 {
+		ps := make([]string, 0, len(provSet))
+		for prov := range provSet {
+			ps = append(ps, prov)
+		}
+		ids := s.DB.WithContext(ctx).Model(&Source{}).Select("song_id").Where("provider IN ?", ps).Order("id DESC").Limit(120)
+		queries = append(queries, base().Where("id IN (?)", ids))
+	}
+
+	pl.addAll(queries)
 	if pl.err != nil {
 		return nil, nil, pl.err
 	}
@@ -324,6 +354,26 @@ func (s *SearchService) recommendPool(ctx context.Context, q RecommendQuery) ([]
 		}
 		items = append(items, scored{c, p.score(c, now)})
 	}
+
+	// score minimum: drop candidates far below the best to prevent jarring transitions
+	if len(items) > 1 {
+		var top float64
+		for _, it := range items {
+			if it.w > top {
+				top = it.w
+			}
+		}
+		min := top * 0.08
+		n := 0
+		for _, it := range items {
+			if it.w >= min {
+				items[n] = it
+				n++
+			}
+		}
+		items = items[:n]
+	}
+
 	return items, p.artists, nil
 }
 
@@ -362,7 +412,13 @@ func (p profile) score(c Song, now time.Time) float64 {
 	if p.duration > 0 && c.DurationMs > 0 {                  // similar length
 		w += 0.1 * math.Exp(-math.Abs(float64(c.DurationMs-p.duration))/90000)
 	}
-	w += 0.3 * jaccard(p.tokens, titleTokens(c.Title)) // shared themes
+	// shared themes: reinforces a vibe match, doesn't substitute for one.
+	// Only applies when genre also matches (or the profile has no genre signal),
+	// so a song named "Nzalina X" can't beat songs of the same genre purely on
+	// title-word overlap.
+	if p.genreAffinity(c.Genre) > 0 || len(p.genres) == 0 {
+		w += 0.08 * jaccard(p.tokens, titleTokens(c.Title))
+	}
 	w += 0.2*popularity01(c.Plays) + 0.1*spread01(c.SourceCount) + 0.15*freshness01(c, now)
 	if c.CoverURL == "" { // a bare entry plays worse in a player
 		w -= 0.1
